@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Agent Dashboard</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 4v4M8 8l-5 4M8 8l5 4' stroke='%231f6f8b' stroke-width='1.5'/%3E%3Cg fill='%231f6f8b'%3E%3Ccircle cx='8' cy='3' r='2.5'/%3E%3Ccircle cx='3' cy='13' r='2.5'/%3E%3Ccircle cx='13' cy='13' r='2.5'/%3E%3C/g%3E%3C/svg%3E">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <h1>Agent Dashboard</h1>
+  <div class="controls">
+    <button id="run" class="primary">Run agents</button>
+    <button id="retry" hidden>Retry failed</button>
+    <label><input type="checkbox" id="slow" checked> Slow down so I can watch</label>
+  </div>
+  <p id="status" role="status">Loading</p>
+</header>
+<main>
+  <section id="flow" aria-label="Workflow">
+    <svg id="wires" aria-hidden="true"></svg>
+    <div id="rows"></div>
+  </section>
+  <section class="history">
+    <div class="history-head"><h2>Past runs</h2><button id="clear" class="quiet" hidden>Clear</button></div>
+    <ol id="history"></ol>
+  </section>
+</main>
+<footer>Weather data by <a href="https://open-meteo.com/">Open-Meteo.com</a></footer>
+<dialog id="detail" aria-labelledby="detail-title">
+  <div class="detail-head"><h2 id="detail-title"></h2><button id="close" class="quiet">Close</button></div>
+  <div id="detail-body"></div>
+</dialog>
+<noscript>This dashboard needs JavaScript turned on.</noscript>
+<script type="module" src="app.js"></script>
+</body>
+</html>
