@@ -3,8 +3,10 @@
 A small web page that runs a group of agents and shows what each one is doing.
 
 ```
-Coordinator -> Sydney / Dublin / Jersey -> Summary
+Coordinator -> 8 regional agents (54 cities) -> Summary
 ```
+
+Results appear as temperature pins on a globe you can turn, zoom and tap.
 
 The agents are fixed scripts, not AI. They run in your browser while the page is open.
 Tap any box to see its steps, timings, errors and the raw data it received.
@@ -19,8 +21,9 @@ The page appears at https://ludaw1.github.io/Agent-Dashboard/ after a minute or 
 
 ## Add an agent
 
-Edit `agents.config.js`. For another city, copy a weather agent, change its `id`,
-`name` and position, then add its `id` to the summary agent's `needs`.
+Edit `agents.config.js`. For another city, add a line with its name, latitude and
+longitude to a region. For another region, copy a whole block. The globe and the
+summary pick it up by themselves.
 For a new kind of work, add a type to `agent-types.js`.
 
 ## Files
@@ -30,6 +33,8 @@ For a new kind of work, add a type to `agent-types.js`.
 | `agents.config.js` | Which agents exist and what order they run in |
 | `agent-types.js` | What each kind of agent does |
 | `engine.js` | Runs agents, records steps, handles failures and retries |
+| `globe.js` | Draws the globe and its pins |
+| `vendor/` | Map shapes (Natural Earth, through world-atlas) and map maths (d3-geo, topojson-client) |
 | `app.js`, `index.html`, `styles.css` | The page |
 
 ## Good to know
@@ -39,4 +44,5 @@ For a new kind of work, add a type to `agent-types.js`.
 - Never put API keys or passwords in this repo. It is public, and so is the page.
 - Past runs are saved only in the browser you used.
 - Weather comes from [Open-Meteo](https://open-meteo.com/). Its free service is for
-  non-commercial use, so a commercial version needs one of their paid plans.
+  non-commercial use, with a daily limit. Each city counts as a request, so one run
+  uses 54. For commercial use, get one of their paid plans.

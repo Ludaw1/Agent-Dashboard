@@ -28,6 +28,22 @@ async function fetchJson(url) {
   return body;
 }
 
+// Says what is wrong with one city's answer, or returns nothing if it is fine.
+function findProblem(data) {
+  const c = data?.current ?? {};
+  const missing = FIELDS.filter((f) => !Number.isFinite(c[f]));
+  if (missing.length) return `Missing ${missing.join(", ")}.`;
+  if (c.temperature_2m < -90 || c.temperature_2m > 60) return `${c.temperature_2m}°C is not believable.`;
+  // `time` is local to the city, so take its UTC offset off before comparing.
+  const age = Date.now() - (Date.parse(`${c.time}Z`) - data.utc_offset_seconds * 1000);
+  if (!(Math.abs(age) < 2 * 3600e3)) return "The reading is more than two hours old.";
+}
+
+const reading = (city, c) => ({
+  ...city, temp: c.temperature_2m, feels: c.apparent_temperature, sky: CONDITIONS[c.weather_code] ?? "Unknown sky",
+  humidity: c.relative_humidity_2m, rain: c.precipitation, wind: c.wind_speed_10m, localTime: c.time.slice(11, 16),
+});
+
 const names = (list) => new Intl.ListFormat("en", { type: "conjunction" }).format(list);
 
 export const agentTypes = {
@@ -40,66 +56,68 @@ export const agentTypes = {
     },
   },
 
+  // One request covers every city in the region.
   weather: {
     async run({ agent, step, setRaw }) {
       const url = await step("Build the request", (say) => {
-        say(`Position ${agent.latitude}, ${agent.longitude}`);
+        say(`${agent.cities.length} ${agent.cities.length === 1 ? "city" : "cities"} in one request`);
+        const all = (key) => agent.cities.map((c) => c[key]).join(",");
         return "https://api.open-meteo.com/v1/forecast?" +
-          `latitude=${agent.latitude}&longitude=${agent.longitude}&current=${FIELDS.join(",")}&timezone=auto`;
+          `latitude=${all("lat")}&longitude=${all("lon")}&current=${FIELDS.join(",")}&timezone=auto`;
       });
-      const data = await step("Fetch current weather", async (say) => {
+      const answers = await step("Fetch current weather", async (say) => {
         const body = await fetchJson(url);
         setRaw(body);
-        say("Open-Meteo answered");
-        return body;
+        const list = Array.isArray(body) ? body : [body]; // a single city comes back on its own
+        if (list.length !== agent.cities.length)
+          throw new Error(`Asked for ${agent.cities.length} cities but got ${list.length}.`);
+        say(`Open-Meteo answered for ${list.length}`);
+        return list;
       });
-      await step("Check the data", (say) => {
-        const c = data.current ?? {};
-        const missing = FIELDS.filter((f) => !Number.isFinite(c[f]));
-        if (missing.length) throw new Error(`Missing from the answer: ${missing.join(", ")}.`);
-        if (c.temperature_2m < -90 || c.temperature_2m > 60) throw new Error(`${c.temperature_2m}°C is not a believable temperature.`);
-        // `time` is local to the city, so take its UTC offset off before comparing.
-        const age = Date.now() - (Date.parse(`${c.time}Z`) - data.utc_offset_seconds * 1000);
-        if (!(Math.abs(age) < 2 * 3600e3)) throw new Error("The reading is more than two hours old.");
-        say(`All ${FIELDS.length} values present and recent`);
+      const { good, bad } = await step("Check the data", (say) => {
+        const good = [], bad = [];
+        agent.cities.forEach((city, i) => {
+          const problem = findProblem(answers[i]);
+          if (problem) bad.push({ ...city, problem });
+          else good.push(reading(city, answers[i].current));
+        });
+        if (!good.length) throw new Error(`No usable readings. ${bad[0].name}: ${bad[0].problem}`);
+        say(bad.length ? `${good.length} good, ${bad.length} left out` : `All ${good.length} complete and recent`);
+        return { good, bad };
       });
-      const c = data.current;
+      const temps = good.map((c) => Math.round(c.temp));
+      const low = Math.min(...temps), high = Math.max(...temps);
       return {
-        headline: `${Math.round(c.temperature_2m)}°C`,
-        note: CONDITIONS[c.weather_code] ?? "Unknown sky",
-        localTime: c.time.slice(11, 16),
-        city: agent.name, temp: c.temperature_2m, feels: c.apparent_temperature,
-        humidity: c.relative_humidity_2m, rain: c.precipitation, wind: c.wind_speed_10m,
+        headline: low === high ? `${low}°C` : `${low} to ${high}°C`,
+        note: good.length === 1 ? `${good[0].name}, ${good[0].sky.toLowerCase()}`
+          : `${good.length} cities${bad.length ? `, ${bad.length} left out` : ""}`,
+        cities: good, leftOut: bad,
       };
     },
   },
 
   summary: {
-    allowPartial: true, // still useful when one city fails
+    allowPartial: true, // still useful when one region fails
     async run({ inputs, step }) {
       const cities = await step("Collect the results", (say) => {
-        const ok = inputs.filter((n) => n.status === "done").map((n) => n.output);
-        say(`${ok.length} of ${inputs.length} cities reported`);
-        return ok;
+        const ok = inputs.filter((n) => n.status === "done");
+        const all = ok.flatMap((n) => n.output.cities);
+        say(`${all.length} cities from ${ok.length} of ${inputs.length} regions`);
+        return all;
       });
       const missing = inputs.filter((n) => n.status !== "done").map((n) => n.name);
       return step("Compare the cities", (say) => {
-        const top = (key) => cities.reduce((a, b) => (b[key] > a[key] ? b : a));
-        const low = (key) => cities.reduce((a, b) => (b[key] < a[key] ? b : a));
-        const warm = top("temp"), cold = low("temp"), windy = top("wind");
-        const wet = cities.filter((c) => c.rain > 0).map((c) => c.city);
+        const best = (key, sign) => cities.reduce((a, b) => (sign * b[key] > sign * a[key] ? b : a));
+        const warm = best("temp", 1), cold = best("temp", -1), windy = best("wind", 1);
+        const wet = cities.filter((c) => c.rain > 0).length;
         const gap = Math.round(warm.temp - cold.temp);
-        const parts = [];
-        if (cities.length > 1) {
-          parts.push(`${warm.city} is warmest at ${Math.round(warm.temp)}°C and ${cold.city} is coldest at ${Math.round(cold.temp)}°C.`);
-          parts.push(`${windy.city} has the most wind, ${Math.round(windy.wind)} km/h.`);
-        } else parts.push(`Only ${warm.city} reported: ${Math.round(warm.temp)}°C, wind ${Math.round(warm.wind)} km/h.`);
-        parts.push(wet.length ? `Rain or snow is falling in ${names(wet)}.` : "No rain or snow right now.");
-        if (missing.length) parts.push(`No data for ${names(missing)}.`);
-        say(cities.length > 1 ? `${gap}°C between warmest and coldest` : "Nothing to compare with");
+        say(`${gap}°C between warmest and coldest`);
         return {
-          headline: cities.length > 1 ? `${warm.city} is ${gap}°C warmer than ${cold.city}` : `Only ${warm.city} reported`,
-          note: parts.join(" "),
+          headline: `${warm.name} is warmest at ${Math.round(warm.temp)}°C`,
+          note: `${cold.name} is coldest at ${Math.round(cold.temp)}°C. ` +
+            `${windy.name} has the most wind, ${Math.round(windy.wind)} km/h. ` +
+            (wet ? `Rain or snow in ${wet} of ${cities.length} cities.` : "No rain or snow anywhere.") +
+            (missing.length ? ` No data for ${names(missing)}.` : ""),
         };
       });
     },

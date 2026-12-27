@@ -19,6 +19,17 @@
   <p id="status" role="status">Loading</p>
 </header>
 <main>
+  <section id="world" aria-label="Weather globe">
+    <div class="views" id="views"></div>
+    <div id="globe-box">
+      <canvas id="globe" tabindex="0" role="img" aria-label="Globe with a temperature pin for each city. Arrow keys turn it, plus and minus zoom. The same readings are in the All cities list."></canvas>
+      <div class="zoom"><button id="zoom-in" aria-label="Zoom in">+</button><button id="zoom-out" aria-label="Zoom out">−</button></div>
+    </div>
+    <div id="city" aria-live="polite"></div>
+    <details id="cities"><summary>All cities, warmest first</summary><ol id="city-list"></ol></details>
+  </section>
+  <div class="side">
+  <h2 class="flow-title">Workflow</h2>
   <section id="flow" aria-label="Workflow">
     <svg id="wires" aria-hidden="true"></svg>
     <div id="rows"></div>
@@ -27,8 +38,9 @@
     <div class="history-head"><h2>Past runs</h2><button id="clear" class="quiet" hidden>Clear</button></div>
     <ol id="history"></ol>
   </section>
+  </div>
 </main>
-<footer>Weather data by <a href="https://open-meteo.com/">Open-Meteo.com</a></footer>
+<footer>Weather data by <a href="https://open-meteo.com/">Open-Meteo.com</a>. Map from Natural Earth.</footer>
 <dialog id="detail" aria-labelledby="detail-title">
   <div class="detail-head"><h2 id="detail-title"></h2><button id="close" class="quiet">Close</button></div>
   <div id="detail-body"></div>

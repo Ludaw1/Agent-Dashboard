@@ -1,8 +1,9 @@
-import { workflow } from "./agents.config.js";
+import { workflow, views } from "./agents.config.js";
 import { agentTypes } from "./agent-types.js";
 import { validateWorkflow, layers, createRun, resetFailed, execute } from "./engine.js";
+import { createGlobe } from "./globe.js";
 
-const KEY = "agent-dashboard-runs";
+const KEY = "agent-dashboard-runs-2";
 const KEEP = 20;
 const LABEL = { waiting: "Waiting", running: "Running", done: "Done", failed: "Failed" };
 const $ = (id) => document.getElementById(id);
@@ -12,6 +13,8 @@ let viewing = null;  // the run on screen
 let busy = false;
 let openNode = null;
 let runs = load();
+let picked = null;   // name of the city chosen on the globe
+const globe = createGlobe($("globe"), (name) => { picked = name; drawCity(); });
 
 function load() {
   try { const r = JSON.parse(localStorage.getItem(KEY)); return Array.isArray(r) ? r : []; } catch { return []; }
@@ -34,7 +37,7 @@ const workTime = (n) => n.steps.reduce((sum, s) => sum + (s.ms ?? 0), 0);
 function drawFlow() {
   const focused = document.activeElement?.dataset?.node;
   $("rows").replaceChildren(...layers(viewing.nodes).map((row) =>
-    el("div", { className: `row${row.length === 1 ? " single" : ""}` }, ...row.map(drawNode))));
+    el("div", { className: `row${row.length === 1 ? " single" : row.length > 3 ? " crowded" : ""}` }, ...row.map(drawNode))));
   if (focused) document.querySelector(`[data-node="${CSS.escape(focused)}"]`)?.focus();
   drawWires();
 }
@@ -54,17 +57,57 @@ function drawNode(n) {
 
 function drawWires() {
   const box = $("flow").getBoundingClientRect();
-  const at = (id) => document.querySelector(`[data-node="${CSS.escape(id)}"]`).getBoundingClientRect();
+  const crowded = (e) => e.parentElement.classList.contains("crowded");
+  const path = (id, need) => {
+    const from = document.querySelector(`[data-node="${CSS.escape(need)}"]`);
+    const to = document.querySelector(`[data-node="${CSS.escape(id)}"]`);
+    const a = from.getBoundingClientRect(), b = to.getBoundingClientRect();
+    const X = (x) => x - box.x, Y = (y) => y - box.y;
+    // Into a crowded row: down the left rail. Out of one: down the right rail.
+    if (crowded(to)) return `M${X(b.left - 14)} ${Y(a.bottom)}V${Y(b.top + b.height / 2 - 8)}q0 8 8 8H${X(b.left)}`;
+    if (crowded(from)) return `M${X(a.right)} ${Y(a.top + a.height / 2)}h6q8 0 8 8V${Y(b.top)}`;
+    const x1 = X(a.x + a.width / 2), x2 = X(b.x + b.width / 2), y1 = Y(a.bottom), y2 = Y(b.top), mid = (y1 + y2) / 2;
+    return `M${x1} ${y1}C${x1} ${mid} ${x2} ${mid} ${x2} ${y2}`;
+  };
   $("wires").replaceChildren(...viewing.nodes.flatMap((n) => n.needs.map((id) => {
-    const a = at(id), b = at(n.id);
-    const x1 = a.x + a.width / 2 - box.x, y1 = a.bottom - box.y;
-    const x2 = b.x + b.width / 2 - box.x, y2 = b.top - box.y, mid = (y1 + y2) / 2;
     const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    p.setAttribute("d", `M${x1} ${y1}C${x1} ${mid} ${x2} ${mid} ${x2} ${y2}`);
+    p.setAttribute("d", path(n.id, id));
     const from = viewing.nodes.find((m) => m.id === id).status;
     p.setAttribute("class", from === "failed" ? "failed" : from !== "done" ? "" : n.status === "running" ? "running" : "done");
     return p;
   })));
+}
+
+// Every city in the run on screen, with its reading if its agent has one.
+function allCities() {
+  return viewing.nodes.filter((n) => n.type === "weather").flatMap((n) => {
+    if (n.output) return [...n.output.cities.map((c) => ({ ...c, status: "done" })), ...n.output.leftOut.map((c) => ({ ...c, status: "failed" }))];
+    return (workflow.find((a) => a.id === n.id)?.cities ?? []).map((c) => ({ ...c, status: n.status, problem: n.error }));
+  });
+}
+
+function drawWorld() {
+  const cities = allCities();
+  globe.setCities(cities);
+  const ready = cities.filter((c) => c.status === "done").sort((a, b) => b.temp - a.temp);
+  $("cities").hidden = !ready.length;
+  $("city-list").replaceChildren(...ready.map((c) => {
+    const b = el("button", { type: "button" }, el("span", { textContent: c.name }),
+      el("span", { className: "sky", textContent: c.sky }), el("span", { className: "temp", textContent: `${Math.round(c.temp)}°C` }));
+    b.onclick = () => { picked = c.name; globe.select(c.name, true); drawCity(); $("world").scrollIntoView({ block: "start" }); };
+    return el("li", {}, b);
+  }));
+  drawCity();
+}
+
+function drawCity() {
+  const c = allCities().find((x) => x.name === picked);
+  const text = !c ? "Drag to turn the globe, pinch to zoom, tap a pin for details."
+    : c.status === "done" ? `${c.sky}, feels like ${Math.round(c.feels)}°C. Wind ${Math.round(c.wind)} km/h, humidity ${c.humidity}%, rain or snow ${c.rain} mm. Read at ${c.localTime} local time.`
+    : c.status === "failed" ? c.problem : c.status === "running" ? "Fetching the weather now." : "No reading yet. Tap Run agents.";
+  const title = c && `${c.name}${c.status === "done" ? `, ${Math.round(c.temp)}°C` : ""}`;
+  if ($("city").textContent === (title ?? "") + text) return;
+  $("city").replaceChildren(el("p", {}, title && el("strong", { textContent: title }), text));
 }
 
 function drawDetail() {
@@ -76,13 +119,15 @@ function drawDetail() {
   if (n.startedAt) facts.push(["Started", clock(n.startedAt)]);
   if (n.finishedAt) facts.push(["Work time", took(workTime(n))]);
   if (n.attempts > 1) facts.push(["Attempts", n.attempts]);
-  if (o?.city) facts.push(["Weather", `${o.headline}, ${o.note}`], ["Feels like", `${Math.round(o.feels)}°C`],
-    ["Wind", `${Math.round(o.wind)} km/h`], ["Humidity", `${o.humidity}%`], ["Rain or snow", `${o.rain} mm`], ["Reading taken", `${o.localTime} local time`]);
   $("detail-title").textContent = n.name;
   $("detail-body").replaceChildren(...[
     el("dl", { className: "facts" }, ...facts.flatMap(([k, v]) => [el("dt", { textContent: k }), el("dd", { textContent: v })])),
     n.error && el("p", { className: "error", textContent: n.error }),
-    o && !o.city && el("p", { textContent: o.note }),
+    o?.cities && el("table", { className: "readings" },
+      el("tr", {}, ...["City", "Temp", "Sky", "Wind"].map((t) => el("th", { textContent: t }))),
+      ...o.cities.map((c) => el("tr", {}, ...[c.name, `${Math.round(c.temp)}°C`, c.sky, `${Math.round(c.wind)} km/h`].map((t) => el("td", { textContent: t }))))),
+    ...(o?.leftOut ?? []).map((c) => el("p", { className: "error", textContent: `${c.name} left out. ${c.problem}` })),
+    o && !o.cities && el("p", { textContent: o.note }),
     n.steps.length ? el("ol", { className: "steps" }, ...n.steps.map((s) => el("li", {},
       el("span", { className: `state ${s.status}`, textContent: s.label }),
       el("span", { className: "time", textContent: s.ms == null ? clock(s.startedAt) : `${clock(s.startedAt)}, ${took(s.ms)}` }),
@@ -121,6 +166,7 @@ function drawHistory() {
 
 function draw() {
   drawFlow();
+  drawWorld();
   drawControls();
   if ($("detail").open) drawDetail();
 }
@@ -133,6 +179,7 @@ async function go(retry) {
   viewing = latest;
   draw();
   drawHistory();
+  if (!retry && globe.zoom() < 1.2) globe.goTo(views[1]);
   try {
     await execute(latest, workflow, agentTypes, {
       onUpdate: draw,
@@ -156,6 +203,9 @@ new ResizeObserver(() => viewing && drawWires()).observe($("flow"));
 try {
   validateWorkflow(workflow, agentTypes);
   viewing = createRun(workflow);
+  $("views").append(...views.map((v) => el("button", { type: "button", textContent: v.name, onclick: () => globe.goTo(v) })));
+  $("zoom-in").onclick = () => globe.zoomBy(1.5);
+  $("zoom-out").onclick = () => globe.zoomBy(1 / 1.5);
   draw();
   drawHistory();
 } catch (err) {
