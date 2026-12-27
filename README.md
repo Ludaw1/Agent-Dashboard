@@ -39,6 +39,8 @@ For a new kind of work, add a type to `agent-types.js`.
 
 ## Good to know
 
+- After changing any file, raise every `v=2` in `index.html` to the next number, so
+  browsers load the new files together.
 - To run it on a computer, use `python3 -m http.server` in this folder and open
   http://localhost:8000. Opening `index.html` directly will not work.
 - Never put API keys or passwords in this repo. It is public, and so is the page.
